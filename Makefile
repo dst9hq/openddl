@@ -24,7 +24,7 @@ differential:
 
 .PHONY: budgets
 budgets:
-	OPENDDL_BUDGETS=1 $(GO) test -count=1 -v -run '^TestParseBudgets$$' .
+	OPENDDL_BUDGETS=1 $(GO) test -count=1 -v -run '^Test(Parse|Index)Budgets$$' .
 
 BENCH ?= .
 BENCHTIME ?= 200ms

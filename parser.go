@@ -61,7 +61,7 @@ func ParseBytesWithOptions(b []byte, options ParseOptions) (*Document, error) {
 		}
 		d.Roots = append(d.Roots, n)
 	}
-	if _, err := d.index(); err != nil {
+	if _, err := d.index(parsedNames); err != nil {
 		return nil, err
 	}
 	return d, nil

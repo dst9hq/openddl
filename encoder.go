@@ -74,7 +74,7 @@ func Marshal(d *Document) ([]byte, error) {
 	if d == nil {
 		return nil, fmt.Errorf("nil document")
 	}
-	if _, err := d.index(); err != nil {
+	if _, err := d.index(validateTree); err != nil {
 		return nil, err
 	}
 	var b boundedBuilder

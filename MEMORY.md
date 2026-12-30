@@ -338,3 +338,69 @@ with GOMAXPROCS=1 on CPU 2. Median ns/op for the 64 KiB Bytes cases follow.
 
 These samples were within the provisional 10% regression allowance for
 this patch. The separate M8.5.2 quiet-host qualification remains open.
+
+## M8.5.4 — Reference index
+
+The parser constructs fresh nodes and checks MaxStructures and MaxDepth
+as it reads. Its final traversal now checks names without building a
+parent map. Duplicate checks still happen after the syntax pass, in
+depth-first order. An unnamed tree requires no symbol tables.
+
+Marshal and Resolver accept caller-built trees. Both retain nil, repeated
+node, cycle, depth, count and duplicate-name checks. Presence in the
+parent map establishes membership even when the parent is nil at the
+root. Only Resolver retains sibling tables, and only scopes containing
+a local name get one. Globals still have document-wide scope. Building
+a resolver after parsing performs a separate traversal as before.
+
+### Measurements
+
+Compared the M8.5.3 source after applying the supplied 0003 patch with
+this revision. Go 1.24.6, linux/amd64, AMD EPYC 9V74. Each entry below
+is the median of three fresh TestMemoryChild processes using Bytes,
+GOMAXPROCS=2 and the existing Linux address space guard. The target
+size was 4 MiB except for Combined and Newlines at 32 MiB. Actual sizes
+vary with generator limits. All values are MiB. Live heap rounded to
+the same values on both revisions.
+
+| Workload | Input | Alloc before | Alloc after | Live | Peak RSS before | Peak RSS after |
+|---|---:|---:|---:|---:|---:|---:|
+| Empty | 1.50 | 106.56 | 40.44 | 31.76 | 92.50 | 42.76 |
+| Wide | 1.50 | 106.56 | 40.44 | 31.76 | 98.12 | 42.76 |
+| Globals | 3.75 | 135.47 | 69.35 | 34.01 | 118.37 | 68.76 |
+| Locals | 3.75 | 135.47 | 69.35 | 34.01 | 121.12 | 69.45 |
+| LocalScopes | 1.125 | 127.68 | 67.56 | 31.27 | 127.25 | 72.38 |
+| Mixed | 3.92 | 164.09 | 97.96 | 76.65 | 162.37 | 100.45 |
+| Combined | 32.00 | 404.31 | 338.18 | 116.27 | 245.12 | 242.01 |
+| Newlines | 32.00 | 32.00 | 32.00 | 32.00 | 69.12 | 69.26 |
+
+Empty has 262,144 roots. The index traversal accounted for 60.37% of
+sampled baseline allocation space on the 64 KiB Empty/Bytes benchmark.
+After the change the profile attributed 76.49% directly to structure
+creation. Combined still exercises value and property slice growth.
+Its allocation reduction did not translate to a similar drop in peak
+RSS. The measurements give no general upper bound on process memory.
+
+### Resolver construction
+
+Median of five alternating 20-iteration runs on the existing 64 KiB
+fixtures with GOMAXPROCS=1. Setup parses the fixture outside the timer.
+These measurements cover index construction only.
+
+| Workload | B/op before | B/op after | allocs/op before | allocs/op after |
+|---|---:|---:|---:|---:|
+| Empty | 2299408 | 591704 | 11169 | 83 |
+| Globals | 1534824 | 732816 | 4564 | 98 |
+| Locals | 1534824 | 733008 | 4564 | 100 |
+| LocalScopes | 5183964 | 3350377 | 22222 | 14759 |
+| References | 1272 | 928 | 15 | 10 |
+
+Use make bench BENCH='^BenchmarkResolver$' BENCHTIME=20x COUNT=5 to
+sample resolver construction. Use make budgets for parsed and manually
+extended tree counts. Run go test ./... for sparse scopes, root-level
+membership, foreign sources, duplicate names, cycles, shared children
+and depth boundaries. An independent seeded comparison on 5,000 trees
+produced identical resolver construction and marshaling observations
+plus 405,000 identical lookup results and errors across the two builds.
+Shared-host timing samples are provisional. The earlier M8.5.2
+quiet-host throughput check remains open.
