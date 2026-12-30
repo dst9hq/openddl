@@ -271,7 +271,7 @@ type propertyMatch struct {
 }
 
 func (s *scanner) matchProperty(k Kind, atEnd bool) (propertyMatch, bool) {
-	try := scanner{src: s.src, i: s.i, lines: s.lines}
+	try := scanner{src: s.src, i: s.i, trial: &s.comment}
 	if try.dataSpace(k) != nil {
 		return propertyMatch{}, false
 	}

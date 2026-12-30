@@ -1,8 +1,8 @@
 package openddl
 
 import (
+	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -18,31 +18,36 @@ func (e *Error) Error() string {
 }
 
 type scanner struct {
-	src     string
-	i       int
-	lines   []int
-	options ParseOptions
-	budget  *parseBudget
+	src                    string
+	i                      int
+	checked, breaks, start int
+	comment                lineSpan
+	trial                  *lineSpan
+	options                ParseOptions
+	budget                 *parseBudget
 }
 
-func (s *scanner) lineIndex() {
-	if s.lines == nil {
-		s.lines = []int{0}
-		for i := 0; i < len(s.src); i++ {
-			if s.src[i] == '\n' {
-				s.lines = append(s.lines, i+1)
-			}
-		}
-	}
-}
+type lineSpan struct{ from, after int }
 
 func (s *scanner) position() Position {
-	s.lineIndex()
-	line := sort.SearchInts(s.lines, s.i+1) - 1
-	return Position{s.i, line + 1, s.i - s.lines[line] + 1}
+	if s.i < s.checked {
+		s.checked, s.breaks, s.start = 0, 0, 0
+	}
+	span := s.src[s.checked:s.i]
+	if n := strings.Count(span, "\n"); n != 0 {
+		s.breaks += n
+		s.start = s.checked + strings.LastIndexByte(span, '\n') + 1
+	}
+	s.checked = s.i
+	return Position{s.i, s.breaks + 1, s.i - s.start + 1}
 }
 
+var errNoMatch = errors.New("property candidate mismatch")
+
 func (s *scanner) fail(format string, args ...any) error {
+	if s.trial != nil {
+		return errNoMatch
+	}
 	return &Error{s.position(), fmt.Sprintf(format, args...)}
 }
 
@@ -85,12 +90,18 @@ func (s *scanner) skip() error {
 		s.ws()
 		switch {
 		case strings.HasPrefix(s.src[s.i:], "//"):
-			s.lineIndex()
-			next := sort.SearchInts(s.lines, s.i+1)
-			if next == len(s.lines) {
+			if h := s.trial; h != nil && h.from <= s.i && s.i < h.after {
+				s.i = h.after
+				continue
+			}
+			from := s.i
+			if n := strings.IndexByte(s.src[from:], '\n'); n < 0 {
 				s.i = len(s.src)
 			} else {
-				s.i = s.lines[next]
+				s.i += n + 1
+			}
+			if s.trial != nil {
+				*s.trial = lineSpan{from, s.i}
 			}
 		case strings.HasPrefix(s.src[s.i:], "/*"):
 			end := strings.Index(s.src[s.i+2:], "*/")

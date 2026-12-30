@@ -224,3 +224,77 @@ The timings come from a shared host. Some Reader medians were faster
 despite higher allocation. Repeat matched runs under stable load before
 interpreting small timing changes. No optimization or limit change is
 included in this baseline.
+
+## M8.5.2 — Lazy byte positions
+
+The scanner keeps the last checked offset, the number of LF bytes seen
+and the start of the current line. Each requested position counts LF in
+the unchecked span. A backwards request resets the checkpoint. On a
+forward pass the spans are disjoint. Auxiliary position storage is O(1).
+Offsets remain zero-based, lines and byte columns one-based. CR alone
+does not start a new line.
+
+Property candidates skip discarded diagnostic construction. They share
+one cached interval from a possible line comment to the next LF or EOF.
+This avoids repeatedly searching a long line of slash-prefixed Base64
+properties. Each candidate has its own byte offset. Only the selected
+boundary advances the real scanner. The cache contains no source bytes.
+
+An eager prototype updated line state during whitespace, comments and
+Base64 scanning and restored state on string lookahead. Both prototypes
+passed the original diagnostic fixtures. The lazy approach keeps the
+literal and rewind paths unchanged and needs fewer synchronization points.
+
+### Paired rerun
+
+The M8 verification tree was reconstructed from 5beb092 plus the M8
+verification diff, then the supplied 0001 benchmark patch was applied.
+Both binaries used Go 1.24.6, linux/amd64, AMD EPYC 9V74. Compare within
+this table. Earlier measurements on the i7 used another Go release.
+Values are MiB from one isolated Bytes process per cell pair at the
+32 MiB target, with the same TestMemoryChild generator and Linux wait4
+peak RSS. Comments is two bytes short of the target.
+
+| Workload | Alloc before | Alloc after | RSS before | RSS after |
+|---|---:|---:|---:|---:|
+| Newlines | 1497.50 | 64.00 | 1097.85 | 101.60 |
+| NewlineError | 1497.50 | 64.00 | 1097.85 | 101.73 |
+| Combined | 1582.95 | 436.33 | 857.98 | 257.85 |
+| Comments | 533.21 | 64.00 | 433.73 | 101.35 |
+| Whitespace | 64.00 | 64.01 | 101.10 | 101.10 |
+
+Live heap for Newlines stayed at 32 MiB. The node type retains a slice
+of the immutable source. Combined retained 116.29 MiB in both runs.
+Reader allocated about 255.79 MiB on Newlines after the change. Its
+input buffering remains a separate cost. On the 64 KiB Newlines/Bytes
+profile, lineIndex accounted for 94.79% of baseline allocation space.
+After removal, ParseBytesWithOptions accounted for 99.12% directly.
+
+### Timing and verification
+
+The initial five 250 ms samples per case were noisy. Untyped throughput
+fell about 20% in that run. Seven alternating fixed-iteration runs on
+one pinned CPU with GOMAXPROCS=1 produced the following medians for
+64 KiB Bytes workloads. Shared host load varied. Confirm the 10%
+throughput gate on a quiet target host before declaring it closed.
+
+| Case | Iterations per run | Before ns/op | After ns/op |
+|---|---:|---:|---:|
+| Mixed | 60 | 7887552 | 6278826 |
+| Untyped | 70 | 6921290 | 6887864 |
+| Whitespace | 1600 | 151863 | 140009 |
+| Newlines | 500 | 615396 | 114542 |
+
+Run the earlier reproduction commands on each revision. For example,
+use BENCH='^BenchmarkParse$/^Mixed$/^Bytes$' BENCHTIME=60x COUNT=1
+with make bench and alternate the binaries. TestLinePositionStorage
+checks zero allocations for whitespace scanning and position lookup
+on a prebuilt 1 MiB LF string. TestPositionCursor exercises byte offsets,
+repeated queries and backwards movement. TestLinePositionAfterTrials
+covers speculative properties, comments, literal lookahead, radix
+rewinds, and the location of a trailing error.
+
+A separate deterministic comparison used 15,000 mutated documents with
+both default and typed options. All 30,000 serialized observations agreed
+with the pre-change parser, including returned diagnostics and positions.
+No API, document layout or resource ceiling changed.
