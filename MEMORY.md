@@ -404,3 +404,67 @@ produced identical resolver construction and marshaling observations
 plus 405,000 identical lookup results and errors across the two builds.
 Shared-host timing samples are provisional. The earlier M8.5.2
 quiet-host throughput check remains open.
+
+## M8.5.5a — Exact reference paths
+
+The scanner validates the first name and each following local name with
+the existing name scanner. It counts only names in the current path.
+Once validation succeeds it allocates one slice of the exact length
+and locates the remaining boundaries in the validated span. The first
+and last names need no second scan. The path scan is linear and uses
+constant auxiliary space outside the returned slice. Null retains nil
+Parts. Each non-null reference owns its own string headers and continues
+to use the immutable document source for the names.
+
+Property matching uses only success and the candidate endpoint. It now
+skips path materialization on that speculative scanner. Property.Decode
+still creates the complete reference on demand. Name resolution remains
+separate from syntax. The new path-memory target includes a single
+unresolved reference near the input limit.
+
+### Reproduction
+
+    go test -run 'TestExactReferenceParts|TestReferenceDiagnostics' .
+    make bench BENCH='^BenchmarkReferencePaths$' COUNT=5 BENCHTIME=100ms
+    GOMAXPROCS=2 make path-memory
+
+The last target runs large fixtures on 64-bit Linux in isolated processes
+with the existing 3 GiB address space guard. Provide sufficient free RAM.
+It does not change the ordinary memory matrix. The measurement children
+run separately from the resolver check. That check verifies the identity
+of each target and exact path capacity across 409,604 nine-part paths
+and 638,972 seventeen-part paths (14,548,960 components). It also checks
+the structure and property totals against the current limits.
+
+### Observations
+
+The baseline used the reconstructed M8.5.4 tree and the supplied policy
+fixtures. The measurements here use Go 1.24.6 linux/amd64 on AMD EPYC
+9V74. Compare within this run, separately from the original Go 1.27.5
+data. Values are medians of three isolated Bytes runs per revision in
+MiB. Flat9 reaches MaxValues at about 19 MiB. The other inputs are at or
+within one byte of 32 MiB. Late is Paths with a malformed final delimiter.
+
+| Workload | Alloc before | Alloc after | Live before | Live after | Peak RSS before | Peak RSS after |
+|---|---:|---:|---:|---:|---:|---:|
+| Flat9 | 703.44 | 351.44 | 332.09 | 220.10 | 509.30 | 298.59 |
+| Flat17 | 1139.97 | 481.69 | 555.14 | 350.34 | 893.31 | 478.95 |
+| Paths | 1263.30 | 687.06 | 612.54 | 432.30 | 972.78 | 592.99 |
+| Late | 1263.30 | 687.05 | <0.01 | <0.01 | 988.22 | 580.53 |
+| Single | 1573.18 | 288.00 | 340.45 | 288.00 | 1029.52 | 325.78 |
+
+At nine parts the isolated scanner benchmark fell from 496 B and five
+allocations to 144 B and one. At seventeen it fell from 1008 B and six
+allocations to 288 B and one. Validating the same candidates in a trial
+used zero allocations. These are path-only costs. The allocator rounded
+17 times 16 bytes to 288 bytes even with capacity 17. Across 638,972 such
+paths this accounts for about 9.75 MiB. The combined live reduction was
+about 180.25 MiB including allocator rounding.
+
+The separate 30,000-case compatibility experiment compared primitive
+references, generic properties and typed properties, including malformed
+paths, decoded values, diagnostics, byte positions, encoding and lookup
+results. Both builds produced identical observations. Timing remains
+subject to shared host load. The combined workload still exceeded 512 MiB
+peak RSS, as did its malformed variant. No aggregate ceiling, public type
+change or new grammar restriction is introduced by this patch.

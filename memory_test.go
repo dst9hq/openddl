@@ -64,7 +64,11 @@ func TestMemoryChild(t *testing.T) {
 	if err != nil || size < 4096 || size > MaxInputSize {
 		t.Fatal("invalid size")
 	}
-	for _, w := range memoryCases(size) {
+	cases := memoryCases(size)
+	if size == MaxInputSize && os.Getenv("OPENDDL_PATH_MEMORY") == "1" {
+		cases = append(cases, referenceCases()...)
+	}
+	for _, w := range cases {
 		if w.name == name {
 			m := measureMemory(t, w, size, os.Getenv("OPENDDL_CHILD_API"))
 			if err := json.NewEncoder(os.Stdout).Encode(m); err != nil {

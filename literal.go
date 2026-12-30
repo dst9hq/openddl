@@ -315,15 +315,31 @@ func (s *scanner) reference() (Reference, error) {
 	if err != nil {
 		return Reference{}, err
 	}
-	r := Reference{Parts: []string{first}}
+	start, count := s.i, 1
 	for s.peek() == '%' {
-		part, err := s.name()
-		if err != nil {
+		if _, err := s.name(); err != nil {
 			return Reference{}, err
 		}
-		r.Parts = append(r.Parts, part)
+		count++
 	}
-	return r, nil
+	if s.trial != nil {
+		return Reference{}, nil
+	}
+	if count == 1 {
+		return Reference{Parts: []string{first}}, nil
+	}
+	parts := make([]string, count)
+	parts[0] = first
+	j := 1
+	for i := start + 1; i < s.i && j < count-1; i++ {
+		if s.src[i] == '%' {
+			parts[j] = s.src[start:i]
+			start = i
+			j++
+		}
+	}
+	parts[j] = s.src[start:s.i]
+	return Reference{Parts: parts}, nil
 }
 
 func nextByte(s string, i int) byte {

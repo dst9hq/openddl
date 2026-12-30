@@ -46,3 +46,8 @@ profile:
 	mkdir -p "$(PROFILE_DIR)"
 	$(GO) test -c -o "$(PROFILE_DIR)/openddl.test" .
 	"$(PROFILE_DIR)/openddl.test" -test.run '^$$' -test.bench '$(value PROFILE_BENCH)' -test.benchtime=2s -test.cpuprofile "$(PROFILE_DIR)/cpu.pprof" -test.memprofile "$(PROFILE_DIR)/heap.pprof"
+
+.PHONY: path-memory
+path-memory:
+	OPENDDL_PATH_MEMORY=1 $(GO) test -run '^TestPathMemory$$' -count=1 -timeout=12m -v .
+	OPENDDL_PATH_MEMORY=1 $(GO) test -run '^TestResolvePaths$$' -count=1 -timeout=90s -v .
