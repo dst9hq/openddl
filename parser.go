@@ -1,6 +1,7 @@
 package openddl
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"strings"
@@ -41,9 +42,10 @@ func ParseBytesWithOptions(b []byte, options ParseOptions) (*Document, error) {
 	if len(b) > MaxInputSize {
 		return nil, fmt.Errorf("OpenDDL input exceeds %d bytes", MaxInputSize)
 	}
-	if !utf8.Valid(b) || strings.ContainsRune(string(b), 0) {
+	if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
 		return nil, fmt.Errorf("OpenDDL source must be UTF-8 without raw NUL bytes")
 	}
+	// Identifiers and property literals can outlive the caller's buffer.
 	s := scanner{src: string(b), options: options, budget: &parseBudget{}}
 	d := &Document{}
 	for {

@@ -204,3 +204,26 @@ func TestHalfRounding(t *testing.T) {
 		}
 	}
 }
+
+func TestParseBytesSourceOwnership(t *testing.T) {
+	const input = "Node $root(flag=true,label=\"π\"){N %child{} ref{$root%child}}"
+	want := parse(t, input)
+	src := []byte(input)
+	got, err := ParseBytes(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(src)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal("mutating the input changed the parsed document")
+	}
+}
+
+func TestParseBytesSourceValidation(t *testing.T) {
+	for _, src := range []string{"\x00N{}", "/*π\x00*/N{}", "N{}\x00", "N{}//\xff", "N{}//\xc3"} {
+		d, err := ParseBytes([]byte(src))
+		if d != nil || err == nil || err.Error() != "OpenDDL source must be UTF-8 without raw NUL bytes" {
+			t.Errorf("%q: got document %v, error %v", src, d, err)
+		}
+	}
+}

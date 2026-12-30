@@ -298,3 +298,43 @@ A separate deterministic comparison used 15,000 mutated documents with
 both default and typed options. All 30,000 serialized observations agreed
 with the pre-change parser, including returned diagnostics and positions.
 No API, document layout or resource ceiling changed.
+
+## M8.5.3 — Source validation and ownership
+
+Compared with `e610d22` on Go 1.27.5 linux/amd64, checking for raw NUL
+with bytes.IndexByte removes one full conversion. Compiler output shows
+one remaining runtime.slicebytetostring call in ParseBytesWithOptions.
+The Newlines/Bytes allocation profile places the large allocation on the
+scanner's immutable source copy. TestParseBytesSourceOwnership clears
+the caller buffer after parsing and compares the entire document with
+an independent parse. TestParseBytesSourceValidation checks the diagnostic
+for raw NUL and malformed UTF-8, including inside comments.
+
+Fresh TestMemoryChild processes measured the following 32 MiB inputs.
+All figures are MiB. Peak RSS is an absolute single-run observation.
+
+| Workload | Allocated before | Allocated after | Live after | Peak before | Peak after |
+|---|---:|---:|---:|---:|---:|
+| Newlines/Bytes | 64.00 | 32.00 | 32.00 | 102.13 | 70.22 |
+| Newlines/Reader | 137.67 | 105.67 | 32.01 | 176.13 | 144.13 |
+| Combined/Bytes | 436.31 | 404.31 | 116.27 | 227.38 | 229.10 |
+
+For Newlines/Bytes at 1, 4, 16 and 32 MiB, allocation equaled input
+length plus 1,016 bytes in each run. This is a measured result for these
+aligned sizes and one trailing node. Other lengths may incur allocator
+rounding. Document substrings still retain the source. Combined retained
+the same heap and its peak varied despite lower cumulative allocation.
+Reader still pays for buffering. Slice growth and indexing are unchanged.
+
+Seven alternating runs per revision used the M8.5.2 fixed iteration counts
+with GOMAXPROCS=1 on CPU 2. Median ns/op for the 64 KiB Bytes cases follow.
+
+| Workload | Before | After | Throughput change |
+|---|---:|---:|---:|
+| Mixed | 5000211 | 5007856 | −0.2% |
+| Untyped | 4269516 | 4563666 | −6.4% |
+| Whitespace | 132676 | 120112 | +10.5% |
+| Newlines | 140548 | 127239 | +10.5% |
+
+These samples were within the provisional 10% regression allowance for
+this patch. The separate M8.5.2 quiet-host qualification remains open.
