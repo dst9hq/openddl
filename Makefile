@@ -25,3 +25,24 @@ differential:
 .PHONY: budgets
 budgets:
 	OPENDDL_BUDGETS=1 $(GO) test -count=1 -v -run '^TestParseBudgets$$' .
+
+BENCH ?= .
+BENCHTIME ?= 200ms
+COUNT ?= 5
+MEMORY ?= small
+PROFILE_DIR ?= $(CURDIR)/../M85-profiles
+ifndef PROFILE_BENCH
+PROFILE_BENCH := ^BenchmarkParse$$/^Newlines$$/^Bytes$$
+endif
+
+.PHONY: bench memory profile
+bench:
+	$(GO) test -run '^$$' -bench '$(value BENCH)' -benchmem -benchtime=$(BENCHTIME) -count=$(COUNT) .
+
+memory:
+	OPENDDL_MEMORY=$(MEMORY) $(GO) test -run '^TestMemoryMatrix$$' -count=1 -timeout=60m -v .
+
+profile:
+	mkdir -p "$(PROFILE_DIR)"
+	$(GO) test -c -o "$(PROFILE_DIR)/openddl.test" .
+	"$(PROFILE_DIR)/openddl.test" -test.run '^$$' -test.bench '$(value PROFILE_BENCH)' -test.benchtime=2s -test.cpuprofile "$(PROFILE_DIR)/cpu.pprof" -test.memprofile "$(PROFILE_DIR)/heap.pprof"
