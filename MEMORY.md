@@ -468,3 +468,90 @@ results. Both builds produced identical observations. Timing remains
 subject to shared host load. The combined workload still exceeded 512 MiB
 peak RSS, as did its malformed variant. No aggregate ceiling, public type
 change or new grammar restriction is introduced by this patch.
+
+## M8.5.5b — Bounded growth for values, properties and arrays
+
+Base 56a9a74, Go 1.27.5 linux/amd64, Intel Core i7-6600U. Compared parser
+variants on the same host. Use these paired baselines when assessing this
+patch. Earlier Go 1.24.6 RSS results came from a different environment.
+
+### Selection
+
+The initial screen measured cumulative allocation in MiB in one isolated
+byte-slice parse per cell. The normal list, property and array limits apply.
+The sum of obsolete backing arrays in three separate maximum-size cases
+does not predict the savings on any one document.
+
+| Case | append | Two passes | Doubling | Segments of 1,024 |
+|---|---:|---:|---:|---:|
+| Bool | 166.44 | 34.01 | 71.90 | 66.15 |
+| Implicit | 104.08 | 21.26 | 45.25 | 41.37 |
+| Subarrays | 241.56 | 76.01 | 123.99 | 116.11 |
+| Combined | 338.18 | 122.94 | 184.82 | 175.18 |
+| Paths | 687.06 | 700.44 | 510.66 | 498.90 |
+| Late | 687.05 | 372.69 | 510.65 | 458.90 |
+
+The two-pass prototype used a private scanner and budget to validate and
+count, then reserved exact lengths. Repeating literal decoding increased
+allocation on Paths. In five rotating 12-iteration runs at 64 KiB it lost
+26% throughput on Mixed and 41% on Integer. These results apply to the
+full validating pass. A separate token counter would have to handle
+quoted delimiters, comments, Base64 and speculative property boundaries.
+
+Doubling full slices from 256 elements up to the applicable limit avoided
+a final copy but left size-dependent spare capacity and allocated more
+than segments on every maximum-size case. Segments of 256 reduced the
+cost for medium lists but allocated 181.62 MiB on Combined and 502.87 MiB
+on Paths and required more backing arrays.
+
+The selected implementation keeps ordinary append until a full backing
+array holds at least 1,024 elements. The first capacity depends on the
+Go runtime and element size. Each subsequent segment has 1,024 slots.
+A completed segmented list is flattened once to its exact length. Segments
+and the final allocation coexist during that copy. A failed list can skip
+the copy. No reservation depends on a declared subarray width. The parser
+still checks logical lengths across all segments.
+
+There is a transition cost. In a single allocation probe at 1,281 implicit
+properties, append used 305,680 bytes and this approach used 371,240.
+At 4,097 properties the figures were 1,459,344 and 853,304. Workloads with
+many lists just over the transition can allocate more. This threshold
+prioritizes the largest inputs and leaves short lists on ordinary append.
+
+### Confirmation
+
+Medians of three isolated processes per revision and case, in MiB.
+Input generation and post-GC retention follow the single-parse protocol
+above. RSS includes the caller's buffer. Late corrupts the last array
+delimiter in Paths. Its live heap was below 0.01 MiB on both revisions.
+
+| Case | Alloc before | Alloc after | Live before | Live after | Peak before | Peak after |
+|---|---:|---:|---:|---:|---:|---:|
+| Bool | 166.44 | 66.15 | 35.10 | 34.01 | 101.22 | 74.18 |
+| Implicit | 104.08 | 41.37 | 22.19 | 21.26 | 75.77 | 48.55 |
+| Subarrays | 241.56 | 116.11 | 77.37 | 76.01 | 192.20 | 128.43 |
+| Combined | 338.18 | 175.18 | 116.27 | 114.26 | 213.20 | 195.18 |
+| Paths | 687.06 | 498.90 | 432.30 | 430.01 | 575.46 | 533.27 |
+| Late | 687.05 | 458.90 | <0.01 | <0.01 | 570.55 | 493.18 |
+
+The main saving is cumulative allocation. Paths still exceeded 512 MiB
+peak RSS. The results cannot justify a process memory guarantee.
+
+Median ns/op for seven alternating 30-iteration samples per revision,
+64 KiB Bytes cases, GOMAXPROCS=1 pinned to CPU 2. Timing is provisional
+on this shared host. This comparison does not close M8.5.2 qualification.
+
+| Case | Before | After | Throughput change |
+|---|---:|---:|---:|
+| Mixed | 3668816 | 3597512 | +2.0% |
+| Bool | 4594119 | 2708565 | +69.6% |
+| Integer | 5209489 | 5230935 | −0.4% |
+| Implicit | 2721361 | 1379846 | +97.2% |
+| Subarrays | 3728809 | 2798762 | +33.2% |
+| Untyped | 4053475 | 3437130 | +17.9% |
+| References | 2619507 | 2782153 | −5.8% |
+
+Use make memory MEMORY=full and make path-memory for the large cases.
+For timing, alternate test binaries built from each revision, for example
+with make bench BENCH='^BenchmarkParse$/^Mixed$/^Bytes$' BENCHTIME=30x
+COUNT=1 under the affinity and processor settings above.

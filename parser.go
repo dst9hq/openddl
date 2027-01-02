@@ -180,15 +180,15 @@ func (s *scanner) dataSpace(k Kind) error {
 }
 
 func (s *scanner) list(k Kind, allowEmpty bool, maxCount int) ([]Value, error) {
-	var vals []Value
+	var vals sequence[Value]
 	if err := s.dataSpace(k); err != nil {
 		return nil, err
 	}
 	if allowEmpty && s.take('}') {
-		return vals, nil
+		return nil, nil
 	}
 	for {
-		if maxCount > 0 && len(vals) >= maxCount {
+		if maxCount > 0 && vals.len() >= maxCount {
 			return nil, s.fail("subarray exceeds %d elements", maxCount)
 		}
 		s.budget.values++
@@ -199,12 +199,12 @@ func (s *scanner) list(k Kind, allowEmpty bool, maxCount int) ([]Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		vals = append(vals, v)
+		vals.add(v)
 		if err = s.dataSpace(k); err != nil {
 			return nil, err
 		}
 		if s.take('}') {
-			return vals, nil
+			return vals.finish(), nil
 		}
 		if err = s.expect(','); err != nil {
 			return nil, err
@@ -227,6 +227,7 @@ func (s *scanner) primitive(p *Primitive) error {
 	if s.take('}') {
 		return nil
 	}
+	var arrays sequence[Array]
 	for {
 		a := Array{}
 		if p.Stateful && letter(s.peek()) {
@@ -250,11 +251,12 @@ func (s *scanner) primitive(p *Primitive) error {
 			return s.fail("expected %d subarray values, got %d", p.ArraySize, len(vals))
 		}
 		a.Values = vals
-		p.Arrays = append(p.Arrays, a)
+		arrays.add(a)
 		if err = s.skip(); err != nil {
 			return err
 		}
 		if s.take('}') {
+			p.Arrays = arrays.finish()
 			return nil
 		}
 		if err = s.expect(','); err != nil {
@@ -330,12 +332,12 @@ func (s *scanner) propertyLiteral(kind Kind, atEnd bool) (string, bool, error) {
 }
 
 func (s *scanner) properties(structureType string) ([]Property, error) {
-	var props []Property
+	var props sequence[Property]
 	if err := s.skip(); err != nil {
 		return nil, err
 	}
 	if s.take(')') {
-		return props, nil
+		return props.finish(), nil
 	}
 	for {
 		s.budget.properties++
@@ -366,9 +368,9 @@ func (s *scanner) properties(structureType string) ([]Property, error) {
 			}
 			p.Implicit = true
 		}
-		props = append(props, p)
+		props.add(p)
 		if s.take(')') {
-			return props, nil
+			return props.finish(), nil
 		}
 		if err = s.expect(','); err != nil {
 			return nil, err
